@@ -1,4 +1,4 @@
-from src.models import Apartment, Bill, Parameters, Tenant, Transfer
+from src.models import Apartment, Bill, Parameters, Tenant, Transfer, ApartmentSettlement, TenantSettlement
 
 
 class Manager:
@@ -25,20 +25,143 @@ class Manager:
         return True
 
 
-    def get_apartment_costs(self, apartment_key: str, year: int | None = None, month: int | None = None) -> float:
+    def get_apartment_costs(
+        self,
+        apartment_key: str,
+        year: int | None = None,
+        month: int | None = None,
+    ) -> float | None:
         if apartment_key not in self.apartments:
-            raise ValueError(f"Apartment with key '{apartment_key}' does not exist.")
-        
+            return None
+
         if month is not None and (month < 1 or month > 12):
             raise ValueError(f"Invalid month: {month}. Month must be between 1 and 12.")
 
         total_costs = 0.0
         for bill in self.bills:
-            if bill.apartment == apartment_key:
-                if year is not None and bill.settlement_year != year:
+            if bill.apartment != apartment_key:
+                continue
+            if year is not None and bill.settlement_year != year:
+                continue
+            if month is not None and bill.settlement_month != month:
+                continue
+            total_costs += float(bill.amount_pln)
+
+        return float(total_costs)
+
+    def _get_apartment_transfers_sum(
+            self,
+            apartment_key: str,
+            year: int,
+            month: int,
+        ) -> float:
+            apartment_tenant_ids = {
+                tenant_id
+                for tenant_id, tenant in self.tenants.items()
+                if tenant.apartment == apartment_key
+            }
+            total_transfers = 0.0
+            for transfer in self.transfers:
+                if transfer.tenant not in apartment_tenant_ids:
                     continue
-                if month is not None and bill.settlement_month != month:
+                if transfer.settlement_year == year and transfer.settlement_month == month:
+                    total_transfers += float(transfer.amount_pln)
+            return float(total_transfers)
+
+    def _get_apartment_transfers_sum(
+            self,
+            apartment_key: str,
+            year: int,
+            month: int,
+        ) -> float:
+            apartment_tenant_ids = {
+                tenant_id
+                for tenant_id, tenant in self.tenants.items()
+                if tenant.apartment == apartment_key
+            }
+            total_transfers = 0.0
+            for transfer in self.transfers:
+                if transfer.tenant not in apartment_tenant_ids:
                     continue
-                total_costs += bill.amount_pln
-                
-        return total_costs
+                if transfer.settlement_year == year and transfer.settlement_month == month:
+                    total_transfers += float(transfer.amount_pln)
+            return float(total_transfers)
+
+    def create_apartment_settlement(
+        self,
+        apartment_key: str,
+        year: int,
+        month: int,
+    ) -> ApartmentSettlement:
+        if apartment_key not in self.apartments:
+            raise ValueError(f"Apartment with key '{apartment_key}' does not exist.")
+
+        if month < 1 or month > 12:
+            raise ValueError(f"Invalid month: {month}")
+
+        total_bills = self.get_apartment_costs(apartment_key, year=year, month=month) or 0.0
+        total_transfers = self._get_apartment_transfers_sum(apartment_key, year=year, month=month)
+
+        total_rent = float(
+            sum(
+                tenant.rent_pln
+                for tenant in self.tenants.values()
+                if tenant.apartment == apartment_key
+            )
+        )
+
+        balance = float(total_transfers - total_bills)
+
+        return ApartmentSettlement(
+            apartment=apartment_key,
+            month=month,
+            year=year,
+            total_rent_pln=total_rent,
+            total_bills_pln=float(total_bills),
+            total_due_pln=balance,
+        )
+
+    def create_tenant_settlements(
+        self,
+        apartment_key: str,
+        year: int,
+        month: int,
+    ) -> list[TenantSettlement]:
+        if apartment_key not in self.apartments:
+            raise ValueError(f"Apartment with key '{apartment_key}' does not exist.")
+
+        if month < 1 or month > 12:
+            raise ValueError(f"Invalid month: {month}")
+
+        apartment_tenants = [
+            (tenant_id, tenant)
+            for tenant_id, tenant in self.tenants.items()
+            if tenant.apartment == apartment_key
+        ]
+
+        if not apartment_tenants:
+            return []
+
+        total_bills = self.get_apartment_costs(apartment_key, year=year, month=month) or 0.0
+        bills_share_per_tenant = float(total_bills / len(apartment_tenants))
+
+        settlements: list[TenantSettlement] = []
+        for tenant_id, tenant in apartment_tenants:
+            rent_share = float(tenant.rent_pln)
+            total_due = float(rent_share + bills_share_per_tenant)
+            balance = float(-bills_share_per_tenant)
+
+            settlements.append(
+                TenantSettlement(
+                    tenant=tenant_id,
+                    apartment_settlement=apartment_key,
+                    month=month,
+                    year=year,
+                    rent_pln=tenant.rent_pln,
+                    bills_pln=bills_share_per_tenant,
+                    total_due_pln=total_due,
+                    balance_pln=balance,
+                )
+            )
+
+        return settlements

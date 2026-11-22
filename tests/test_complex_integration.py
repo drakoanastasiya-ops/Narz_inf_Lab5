@@ -58,8 +58,7 @@ def test_apartment_costs_basic_and_edge_cases():
     assert manager.get_apartment_costs('apart-polanka', 2025, 1) == 910.0
     assert manager.get_apartment_costs('apart-polanka', 2025, 3) == 0.0
 
-    with pytest.raises(ValueError):
-        manager.get_apartment_costs('no-apartment', 2025, 1)
+    assert manager.get_apartment_costs('no-apartment', 2025, 1) is None
 
     assert manager.get_apartment_costs('apart-polanka', year=2025) == 910.0
     assert manager.get_apartment_costs('apart-polanka') == 910.0
